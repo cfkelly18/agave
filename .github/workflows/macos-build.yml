@@ -1,0 +1,80 @@
+name: macos-build
+
+on:
+  push:
+    branches: [macos-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.tag }} ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [v4.3.0]
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            xcode: "16.2"
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+            xcode: "16.2"
+    env:
+      TAG: ${{ matrix.tag }}
+      TARGET: ${{ matrix.target }}
+      CARGO_HOME: /Users/administrator/.cargo
+      RUSTUP_HOME: /Users/administrator/.rustup
+    steps:
+      - name: Select Xcode
+        run: |
+          d="/Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer"
+          if [[ ! -d "$d" ]]; then ls -d /Applications/Xcode*.app; echo "::error::Xcode ${{ matrix.xcode }} not installed"; exit 1; fi
+          echo "DEVELOPER_DIR=$d" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: anza-xyz/agave
+          ref: ${{ matrix.tag }}
+          path: agave
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /Users/administrator /usr/local/bin && sudo chown "$USER" /Users/administrator
+          sudo ln -sf /usr/bin/readlink /usr/local/bin/greadlink
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain none
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        working-directory: agave
+        run: scripts/create-release-tarball.sh --channel-or-tag "$TAG" --target "$TARGET" --tarball-basename solana-release
+
+      - name: Write build manifest
+        working-directory: agave
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/manifest-$TAG-$TARGET.txt"
+          {
+            echo "# commit $(git rev-parse HEAD)"
+            echo "# rustc $(rustc -vV | awk '/commit-hash/{print $2}')"
+            echo "# ld $(xcrun ld -v 2>&1 | grep -oE 'ld-[0-9.]+' | head -1)"
+            echo "# sdk $(xcrun --show-sdk-version)"
+            (cd solana-release && find . -type f | LC_ALL=C sort | xargs shasum -a 256)
+            shasum -a 256 "agave-install-init-$TARGET"
+          } > "$out"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-manifest-${{ matrix.tag }}-${{ matrix.target }}
+          path: manifest-*.txt
+          retention-days: 7
