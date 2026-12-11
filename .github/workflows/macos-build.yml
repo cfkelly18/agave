@@ -30,12 +30,15 @@ jobs:
       TARGET: ${{ matrix.target }}
       CARGO_HOME: /Users/administrator/.cargo
       RUSTUP_HOME: /Users/administrator/.rustup
+      RUSTUP_INIT_SKIP_PATH_CHECK: "yes"
     steps:
       - name: Select Xcode
         run: |
           d="/Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer"
           if [[ ! -d "$d" ]]; then ls -d /Applications/Xcode*.app; echo "::error::Xcode ${{ matrix.xcode }} not installed"; exit 1; fi
-          echo "DEVELOPER_DIR=$d" >> "$GITHUB_ENV"
+          lib="$d/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          ls "$lib/libclang.dylib"
+          { echo "DEVELOPER_DIR=$d"; echo "LIBCLANG_PATH=$lib"; echo "DYLD_FALLBACK_LIBRARY_PATH=$lib"; } >> "$GITHUB_ENV"
 
       - name: Checkout
         uses: actions/checkout@v4
